@@ -1,0 +1,234 @@
+version: '3.9'
+
+services:
+  # Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: getvnt-postgres
+    environment:
+      POSTGRES_USER: getvnt_user
+      POSTGRES_PASSWORD: getvnt_password
+      POSTGRES_DB: getvnt
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U getvnt_user -d getvnt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - getvnt-network
+
+  # Redis for caching, sessions, and BullMQ job queues
+  redis:
+    image: redis:7-alpine
+    container_name: getvnt-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["REDIS-PING", "PING"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - getvnt-network
+
+  # SearXNG - Private metasearch engine for lead discovery
+  searxng:
+    image: searxng/searxng:latest
+    container_name: getvnt-searxng
+    ports:
+      - "8888:8080"
+    environment:
+      SEARXNG_BASE_URL: http://localhost:8888/
+      SEARXNG_SECRET_KEY: "change-me-in-production-use-strong-random-key"
+      SEARXNG_REDIS_URL: redis://redis:6379/1
+      SEARXNG_UWSGI_WORKERS: 2
+      SEARXNG_UWSGI_THREADS: 4
+    volumes:
+      - ./config/searxng:/etc/searxng:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - getvnt-network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+
+  # Crawl4AI - Web extraction for lead data
+  crawl4ai:
+    image: unclecode/crawl4ai:latest
+    container_name: getvnt-crawl4ai
+    ports:
+      - "11235:11235"
+    environment:
+      CRAWL4AI_API_HOST: 0.0.0.0
+      CRAWL4AI_API_PORT: 11235
+      CRAWL4AI_LOG_LEVEL: INFO
+      CRAWL4AI_MAX_CONCURRENT: 2
+      CRAWL4AI_BROWSER_TYPE: chromium
+      CRAWL4AI_CACHE_DIR: /cache
+      CRAWL4AI_ALLOWED_DOMAINS: ""
+    volumes:
+      - crawl4ai_cache:/cache
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11235/health"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - getvnt-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Ollama - Optional local AI for qualification (separate service)
+  ollama:
+    image: ollama/ollama:latest
+    container_name: getvnt-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - getvnt-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+
+  # Web Application
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: getvnt-web
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://getvnt_user:getvnt_password@postgres:5432/getvnt
+      REDIS_URL: redis://redis:6379
+      SEARXNG_URL: http://searxng:8080
+      CRAWL4AI_URL: http://crawl4ai:11235
+      OLLAMA_URL: http://ollama:11434
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      searxng:
+        condition: service_healthy
+      crawl4ai:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - getvnt-network
+    volumes:
+      - ./apps/web/public:/app/public
+      - ./apps/web/.next:/app/.next
+
+  # API Gateway (optional for future)
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: getvnt-api
+    ports:
+      - "8000:8000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://getvnt_user:getvnt_password@postgres:5432/getvnt
+      REDIS_URL: redis://redis:6379
+      SEARXNG_URL: http://searxng:8080
+      CRAWL4AI_URL: http://crawl4ai:11235
+      OLLAMA_URL: http://ollama:11434
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      searxng:
+        condition: service_healthy
+      crawl4ai:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - getvnt-network
+
+  # BullMQ Worker for background jobs (lead discovery, extraction, qualification)
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: getvnt-worker
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://getvnt_user:getvnt_password@postgres:5432/getvnt
+      REDIS_URL: redis://redis:6379
+      SEARXNG_URL: http://searxng:8080
+      CRAWL4AI_URL: http://crawl4ai:11235
+      OLLAMA_URL: http://ollama:11434
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      searxng:
+        condition: service_healthy
+      crawl4ai:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - getvnt-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+volumes:
+  postgres_data:
+  redis_data:
+  crawl4ai_cache:
+  ollama_data:
+
+networks:
+  getvnt-network:
+    driver: bridge

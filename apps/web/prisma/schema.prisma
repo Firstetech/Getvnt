@@ -1,0 +1,1703 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// TENANCY
+// ---------------------------------------------------------------------------
+
+model Tenant {
+  id       String       @id @default(cuid())
+  name     String
+  slug     String       @unique
+  email    String       @unique
+  domain   String?
+  status   TenantStatus @default(active)
+  planId   String?
+  timezone String       @default("UTC")
+  currency String       @default("USD")
+  isDemo   Boolean      @default(false)
+
+  // Tenant-level white-label branding
+  logoLightUrl   String?
+  logoDarkUrl    String?
+  faviconUrl     String?
+  primaryColor   String  @default("#7438ed")
+  secondaryColor String  @default("#12bfa8")
+  accentColor    String  @default("#7c3aed")
+  headingFont    String  @default("Poppins")
+  bodyFont       String  @default("Inter")
+
+  settings Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  plan               Plan?                  @relation(fields: [planId], references: [id], onDelete: SetNull)
+  users              User[]
+  roles              TenantRole[]
+  contacts           Contact[]
+  companies          Company[]
+  leads              Lead[]
+  leadStages         LeadStageConfig[]
+  pipelines          Pipeline[]
+  deals              Deal[]
+  activities         Activity[]
+  tasks              Task[]
+  goals              Goal[]
+  automations        Automation[]
+  automationRuns     AutomationRun[]
+  conversations      Conversation[]
+  integrations       Integration[]
+  aiConfig           AiConfig?
+  knowledge          KnowledgeDocument[]
+  aiUsage            AiUsage[]
+  subscriptions      Subscription[]
+  invoices           Invoice[]
+  billingEvents      BillingEvent[]
+  usageCounters      UsageCounter[]
+  auditLogs          AuditLog[]
+  webhooks           WebhookEndpoint[]
+  optOuts            OptOut[]
+  assignmentRules    AssignmentRule[]
+  notifications      Notification[]
+  invites            Invite[]
+  supportTickets     SupportTicket[]
+  deployments        EnterpriseDeployment[]
+  platformEmailLogs  EmailLog[]
+  discoveryCampaigns DiscoveryCampaign[]
+  discoveryProspects DiscoveryProspect[]
+  discoveryJobs      DiscoveryJob[]
+  discoverySettings  DiscoverySettings?
+
+  @@index([slug])
+  @@index([status])
+}
+
+enum TenantStatus {
+  active
+  trial
+  suspended
+  inactive
+}
+
+model User {
+  id           String     @id @default(cuid())
+  tenantId     String
+  email        String     @unique
+  passwordHash String
+  firstName    String?
+  lastName     String?
+  role         UserRole   @default(sales_rep)
+  customRoleId String?
+  status       UserStatus @default(active)
+  lastLoginAt  DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customRole      TenantRole?      @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+  sessions        Session[]
+  ownedContacts   Contact[]        @relation("ContactOwner")
+  ownedLeads      Lead[]           @relation("LeadOwner")
+  ownedDeals      Deal[]           @relation("DealOwner")
+  ownedCompanies  Company[]        @relation("CompanyOwner")
+  activities      Activity[]
+  tasks           Task[]           @relation("TaskAssignee")
+  goals           Goal[]           @relation("GoalAssignee")
+  conversations   Conversation[]   @relation("ConversationAssignee")
+  notifications   Notification[]
+  createdConfigs  ConfigVersion[]  @relation("ConfigVersionCreator")
+  updatedConfigs  ConfigVersion[]  @relation("ConfigVersionUpdater")
+  createdSettings ExtendedConfig[] @relation("ExtendedConfigCreator")
+  updatedSettings ExtendedConfig[] @relation("ExtendedConfigUpdater")
+  changedConfigs  ConfigHistory[]  @relation("ConfigHistoryChanger")
+
+  @@index([tenantId])
+  @@index([email])
+}
+
+enum UserRole {
+  owner
+  admin
+  manager
+  sales_rep
+  support_rep
+}
+
+enum UserStatus {
+  active
+  invited
+  suspended
+}
+
+model TenantRole {
+  id          String   @id @default(cuid())
+  tenantId    String
+  key         String
+  name        String
+  permissions Json
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  users  User[]
+
+  @@unique([tenantId, key])
+  @@index([tenantId])
+}
+
+model Invite {
+  id         String    @id @default(cuid())
+  tenantId   String
+  email      String
+  role       UserRole  @default(sales_rep)
+  token      String    @unique
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([email])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  expiresAt DateTime
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------------------
+// CRM
+// ---------------------------------------------------------------------------
+
+model Company {
+  id           String    @id @default(cuid())
+  tenantId     String
+  name         String
+  domain       String?
+  industry     String?
+  size         String?
+  location     String?
+  phone        String?
+  website      String?
+  ownerId      String?
+  notes        String?
+  tags         String[]  @default([])
+  customFields Json?
+  archivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  owner      User?      @relation("CompanyOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  contacts   Contact[]
+  deals      Deal[]
+  activities Activity[]
+
+  @@index([tenantId])
+  @@index([name])
+}
+
+model Contact {
+  id           String        @id @default(cuid())
+  tenantId     String
+  firstName    String
+  lastName     String
+  email        String?
+  phone        String?
+  companyId    String?
+  companyName  String?
+  jobTitle     String?
+  address      String?
+  status       ContactStatus @default(lead)
+  ownerId      String?
+  leadId       String?
+  tags         String[]      @default([])
+  customFields Json?
+  notes        String?
+  archivedAt   DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company       Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  owner         User?          @relation("ContactOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  lead          Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  deals         Deal[]
+  activities    Activity[]
+  tasks         Task[]
+  conversations Conversation[]
+
+  @@index([tenantId])
+  @@index([email])
+  @@index([companyId])
+}
+
+enum ContactStatus {
+  lead
+  prospect
+  customer
+  inactive
+}
+
+model Lead {
+  id                    String       @id @default(cuid())
+  tenantId              String
+  fullName              String
+  email                 String
+  phone                 String?
+  company               String?
+  companyId             String?
+  jobTitle              String?
+  leadSource            LeadSource   @default(manual)
+  leadStatus            String       @default("new")
+  leadScore             Int          @default(0)
+  qualificationCategory LeadCategory @default(cold)
+  value                 Decimal?     @default(0)
+  currency              String       @default("USD")
+  ownerId               String?
+  tags                  String[]     @default([])
+  customFields          Json?
+  notes                 String?
+  sourceUrl             String?
+  metadata              Json?
+  duplicateOfId         String?
+  dedupeHash            String?
+  optOut                Boolean      @default(false)
+  lastActivityAt        DateTime     @default(now())
+  nextFollowUp          DateTime?
+  archivedAt            DateTime?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  owner         User?          @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  contacts      Contact[]
+  deals         Deal[]
+  activities    Activity[]
+  tasks         Task[]
+  conversations Conversation[]
+
+  @@index([tenantId])
+  @@index([leadStatus])
+  @@index([leadSource])
+  @@index([dedupeHash])
+  @@index([archivedAt])
+}
+
+enum LeadSource {
+  website
+  website_chat
+  whatsapp
+  email
+  instagram
+  facebook
+  api
+  webhook
+  csv
+  manual
+  referral
+  event
+  linkedin
+  other
+}
+
+enum LeadCategory {
+  hot
+  warm
+  cold
+}
+
+model LeadStageConfig {
+  id        String  @id @default(cuid())
+  tenantId  String
+  key       String
+  label     String
+  order     Int     @default(0)
+  isDefault Boolean @default(false)
+  isClosed  Boolean @default(false)
+  isWon     Boolean @default(false)
+  isLost    Boolean @default(false)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@index([tenantId])
+}
+
+model Pipeline {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  stages PipelineStage[]
+  deals  Deal[]
+
+  @@index([tenantId])
+}
+
+model PipelineStage {
+  id           String  @id @default(cuid())
+  pipelineId   String
+  name         String
+  key          String
+  order        Int     @default(0)
+  probability  Int     @default(20)
+  color        String  @default("#7438ed")
+  isClosedWon  Boolean @default(false)
+  isClosedLost Boolean @default(false)
+
+  pipeline    Pipeline           @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  deals       Deal[]
+  fromHistory DealStageHistory[] @relation("FromStage")
+  toHistory   DealStageHistory[] @relation("ToStage")
+
+  @@unique([pipelineId, key])
+  @@index([pipelineId])
+}
+
+model Deal {
+  id          String    @id @default(cuid())
+  tenantId    String
+  name        String
+  value       Decimal   @default(0)
+  currency    String    @default("USD")
+  probability Int       @default(50)
+  pipelineId  String?
+  stageId     String?
+  companyId   String?
+  leadId      String?
+  contactId   String?
+  ownerId     String?
+  closeDate   DateTime?
+  wonReason   String?
+  lostReason  String?
+  notes       String?
+  closedAt    DateTime?
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pipeline     Pipeline?          @relation(fields: [pipelineId], references: [id], onDelete: SetNull)
+  stage        PipelineStage?     @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  company      Company?           @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  lead         Lead?              @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  contact      Contact?           @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  owner        User?              @relation("DealOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  activities   Activity[]
+  tasks        Task[]
+  stageHistory DealStageHistory[]
+
+  @@index([tenantId])
+  @@index([stageId])
+  @@index([pipelineId])
+  @@index([archivedAt])
+}
+
+model DealStageHistory {
+  id          String   @id @default(cuid())
+  dealId      String
+  fromStageId String?
+  toStageId   String
+  changedById String?
+  note        String?
+  createdAt   DateTime @default(now())
+
+  deal      Deal           @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  fromStage PipelineStage? @relation("FromStage", fields: [fromStageId], references: [id], onDelete: SetNull)
+  toStage   PipelineStage  @relation("ToStage", fields: [toStageId], references: [id], onDelete: Cascade)
+
+  @@index([dealId])
+}
+
+model Activity {
+  id               String            @id @default(cuid())
+  tenantId         String
+  type             ActivityType
+  subject          String
+  description      String?
+  direction        ActivityDirection @default(internal)
+  relatedContactId String?
+  relatedLeadId    String?
+  relatedDealId    String?
+  relatedCompanyId String?
+  ownerId          String?
+  scheduledAt      DateTime?
+  completedAt      DateTime?
+  duration         Int?
+  outcome          String?
+  createdAt        DateTime          @default(now())
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact Contact? @relation(fields: [relatedContactId], references: [id], onDelete: SetNull)
+  lead    Lead?    @relation(fields: [relatedLeadId], references: [id], onDelete: SetNull)
+  deal    Deal?    @relation(fields: [relatedDealId], references: [id], onDelete: SetNull)
+  company Company? @relation(fields: [relatedCompanyId], references: [id], onDelete: SetNull)
+  owner   User?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([type])
+  @@index([relatedLeadId])
+}
+
+enum ActivityType {
+  call
+  email
+  meeting
+  note
+  task
+  sms
+  whatsapp
+}
+
+enum ActivityDirection {
+  inbound
+  outbound
+  internal
+}
+
+model Task {
+  id               String       @id @default(cuid())
+  tenantId         String
+  title            String
+  description      String?
+  dueDate          DateTime?
+  reminderAt       DateTime?
+  priority         TaskPriority @default(medium)
+  status           TaskStatus   @default(open)
+  assigneeId       String?
+  relatedLeadId    String?
+  relatedContactId String?
+  relatedDealId    String?
+  completedAt      DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assignee User?    @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  lead     Lead?    @relation(fields: [relatedLeadId], references: [id], onDelete: SetNull)
+  contact  Contact? @relation(fields: [relatedContactId], references: [id], onDelete: SetNull)
+  deal     Deal?    @relation(fields: [relatedDealId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+enum TaskPriority {
+  low
+  medium
+  high
+  urgent
+}
+
+enum TaskStatus {
+  open
+  in_progress
+  completed
+  cancelled
+}
+
+model Goal {
+  id           String     @id @default(cuid())
+  tenantId     String
+  title        String
+  type         GoalType   @default(custom)
+  targetValue  Decimal    @default(0)
+  currentValue Decimal    @default(0)
+  period       GoalPeriod @default(monthly)
+  startDate    DateTime   @default(now())
+  endDate      DateTime
+  assigneeId   String?
+  status       GoalStatus @default(active)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  assignee User?  @relation("GoalAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([assigneeId])
+  @@index([status])
+}
+
+enum GoalType {
+  revenue
+  leads
+  deals
+  activities
+  custom
+}
+
+enum GoalPeriod {
+  weekly
+  monthly
+  quarterly
+  yearly
+}
+
+enum GoalStatus {
+  active
+  completed
+  cancelled
+  archived
+}
+
+// ---------------------------------------------------------------------------
+// AUTOMATION
+// ---------------------------------------------------------------------------
+
+model Automation {
+  id           String    @id @default(cuid())
+  tenantId     String
+  name         String
+  description  String?
+  templateKey  String?
+  trigger      String
+  conditions   Json?
+  actions      Json
+  scheduleCron String?
+  timezone     String    @default("UTC")
+  isActive     Boolean   @default(true)
+  isPaused     Boolean   @default(false)
+  maxRetries   Int       @default(3)
+  lastRunAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  runs   AutomationRun[]
+
+  @@index([tenantId])
+  @@index([trigger])
+  @@index([isActive])
+}
+
+model AutomationRun {
+  id             String              @id @default(cuid())
+  tenantId       String
+  automationId   String
+  status         AutomationRunStatus @default(pending)
+  triggerEvent   String?
+  entityType     String?
+  entityId       String?
+  idempotencyKey String?             @unique
+  attempts       Int                 @default(0)
+  maxAttempts    Int                 @default(3)
+  scheduledFor   DateTime            @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  error          String?
+  context        Json?
+  createdAt      DateTime            @default(now())
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  automation Automation       @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  steps      AutomationStep[]
+
+  @@index([tenantId])
+  @@index([status])
+  @@index([scheduledFor])
+  @@index([automationId])
+}
+
+model AutomationStep {
+  id        String   @id @default(cuid())
+  runId     String
+  action    String
+  status    String   @default("pending")
+  attempt   Int      @default(1)
+  message   String?
+  output    Json?
+  createdAt DateTime @default(now())
+
+  run AutomationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+}
+
+enum AutomationRunStatus {
+  pending
+  running
+  completed
+  failed
+  skipped
+  cancelled
+}
+
+// ---------------------------------------------------------------------------
+// CONVERSATIONS
+// ---------------------------------------------------------------------------
+
+model Conversation {
+  id            String             @id @default(cuid())
+  tenantId      String
+  channel       Channel
+  subject       String?
+  status        ConversationStatus @default(open)
+  priority      String             @default("normal")
+  leadId        String?
+  contactId     String?
+  assignedToId  String?
+  aiHandled     Boolean            @default(false)
+  aiSummary     String?
+  lastMessageAt DateTime?
+  closedAt      DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lead       Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  contact    Contact?  @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  assignedTo User?     @relation("ConversationAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages   Message[]
+
+  @@index([tenantId])
+  @@index([status])
+  @@index([channel])
+}
+
+enum Channel {
+  website
+  email
+  whatsapp
+  instagram
+  facebook
+  sms
+  phone
+}
+
+enum ConversationStatus {
+  open
+  pending
+  closed
+  archived
+}
+
+model Message {
+  id             String         @id @default(cuid())
+  conversationId String
+  direction      String         @default("outgoing")
+  senderType     SenderType     @default(agent)
+  senderId       String?
+  content        String
+  contentType    String         @default("text")
+  externalId     String?
+  deliveryStatus DeliveryStatus @default(pending)
+  error          String?
+  readAt         DateTime?
+  sentAt         DateTime       @default(now())
+  createdAt      DateTime       @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([externalId])
+}
+
+enum SenderType {
+  customer
+  agent
+  ai
+  system
+}
+
+enum DeliveryStatus {
+  pending
+  sent
+  delivered
+  read
+  failed
+  not_sent
+}
+
+// ---------------------------------------------------------------------------
+// INTEGRATIONS
+// ---------------------------------------------------------------------------
+
+model Integration {
+  id           String            @id @default(cuid())
+  tenantId     String
+  provider     String
+  name         String
+  config       String            @default("{}") // AES-256-GCM encrypted JSON
+  status       IntegrationStatus @default(disconnected)
+  isActive     Boolean           @default(false)
+  lastError    String?
+  lastSyncAt   DateTime?
+  lastTestedAt DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, provider])
+  @@index([tenantId])
+}
+
+enum IntegrationStatus {
+  disconnected
+  connected
+  error
+}
+
+model WebhookEndpoint {
+  id             String    @id @default(cuid())
+  tenantId       String
+  url            String
+  secret         String
+  events         String[]  @default([])
+  isActive       Boolean   @default(true)
+  lastDeliveryAt DateTime?
+  lastError      String?
+  createdAt      DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+model OptOut {
+  id        String   @id @default(cuid())
+  tenantId  String
+  channel   String
+  address   String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, channel, address])
+  @@index([tenantId])
+}
+
+model AssignmentRule {
+  id         String   @id @default(cuid())
+  tenantId   String
+  name       String
+  order      Int      @default(0)
+  conditions Json
+  assignToId String
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+// ---------------------------------------------------------------------------
+// AI EMPLOYEE
+// ---------------------------------------------------------------------------
+
+model AiConfig {
+  id                     String   @id @default(cuid())
+  tenantId               String   @unique
+  enabled                Boolean  @default(true)
+  businessName           String?
+  businessProfile        String?
+  instructions           String?
+  tone                   String   @default("professional")
+  qualificationQuestions Json?
+  qualificationCriteria  Json?
+  escalationRules        Json?
+  handoverEnabled        Boolean  @default(true)
+  provider               String   @default("auto")
+  model                  String?
+  updatedAt              DateTime @updatedAt
+  createdAt              DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model KnowledgeDocument {
+  id         String   @id @default(cuid())
+  tenantId   String
+  title      String
+  content    String
+  sourceType String   @default("manual")
+  status     String   @default("active")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+model AiUsage {
+  id        String   @id @default(cuid())
+  tenantId  String
+  period    String // YYYY-MM
+  requests  Int      @default(0)
+  tokens    Int      @default(0)
+  cost      Decimal  @default(0)
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, period])
+  @@index([tenantId])
+}
+
+// ---------------------------------------------------------------------------
+// PLATFORM OWNER / BILLING
+// ---------------------------------------------------------------------------
+
+model Owner {
+  id           String      @id @default(cuid())
+  email        String      @unique
+  passwordHash String
+  name         String?
+  role         OwnerRole   @default(platform_admin)
+  status       OwnerStatus @default(active)
+  lastLoginAt  DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  sessions OwnerSession[]
+}
+
+enum OwnerRole {
+  super_admin
+  platform_admin
+  support_admin
+  billing_admin
+  readonly
+}
+
+enum OwnerStatus {
+  active
+  suspended
+}
+
+model OwnerSession {
+  id        String   @id @default(cuid())
+  ownerId   String
+  expiresAt DateTime
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  owner Owner @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+}
+
+model Plan {
+  id             String   @id @default(cuid())
+  key            String   @unique
+  name           String
+  description    String?
+  price          Decimal  @default(0)
+  currency       String   @default("USD")
+  interval       String   @default("monthly")
+  maxUsers       Int      @default(3)
+  maxContacts    Int      @default(500)
+  maxLeads       Int      @default(1000)
+  maxAutomations Int      @default(3)
+  maxAiRequests  Int      @default(200)
+  entitlements   Json?
+  features       Json?
+  isActive       Boolean  @default(true)
+  isCustom       Boolean  @default(false)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  subscriptions Subscription[]
+  tenants       Tenant[]
+}
+
+model Subscription {
+  id                     String             @id @default(cuid())
+  tenantId               String
+  planId                 String
+  status                 SubscriptionStatus @default(active)
+  provider               String?
+  providerSubscriptionId String?
+  currentPeriodStart     DateTime           @default(now())
+  currentPeriodEnd       DateTime
+  trialEndsAt            DateTime?
+  cancelAtPeriodEnd      Boolean            @default(false)
+  canceledAt             DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan   Plan   @relation(fields: [planId], references: [id])
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+enum SubscriptionStatus {
+  trialing
+  active
+  past_due
+  canceled
+  unpaid
+  pending
+}
+
+model Invoice {
+  id                String        @id @default(cuid())
+  tenantId          String
+  number            String        @unique
+  amount            Decimal
+  currency          String        @default("USD")
+  status            InvoiceStatus @default(open)
+  periodStart       DateTime
+  periodEnd         DateTime
+  paidAt            DateTime?
+  provider          String?
+  providerInvoiceId String?
+  createdAt         DateTime      @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+enum InvoiceStatus {
+  draft
+  open
+  paid
+  void
+  uncollectible
+}
+
+model BillingEvent {
+  id          String   @id @default(cuid())
+  tenantId    String?
+  provider    String
+  eventId     String   @unique
+  type        String
+  payload     Json?
+  status      String   @default("processed")
+  error       String?
+  processedAt DateTime @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([provider, eventId])
+}
+
+model UsageCounter {
+  id       String @id @default(cuid())
+  tenantId String
+  metric   String
+  period   String
+  used     Int    @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, metric, period])
+  @@index([tenantId])
+}
+
+model PlatformSettings {
+  id                      String   @id @default("singleton")
+  platformName            String   @default("GETVNT")
+  logoLightUrl            String?
+  logoDarkUrl             String?
+  faviconUrl              String?
+  primaryColor            String   @default("#7438ed")
+  secondaryColor          String   @default("#12bfa8")
+  accentColor             String   @default("#7c3aed")
+  headingFont             String   @default("Poppins")
+  bodyFont                String   @default("Inter")
+  supportEmail            String?  @default("support@getvnt.com")
+  allowPublicRegistration Boolean  @default(true)
+  maintenanceMode         Boolean  @default(false)
+  billingProvider         String   @default("none")
+  stripePublishableKey    String?
+  landingSettings         Json?
+  loginBranding           Json?
+  updatedAt               DateTime @updatedAt
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  tenantId   String?
+  actorType  String   @default("user")
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String?
+  ip         String?
+  userAgent  String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([action])
+  @@index([actorType, actorId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String?
+  type      String
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  link      String?
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+}
+
+// ---------------------------------------------------------------------------
+// LEAD DISCOVERY (Free Lead Discovery Engine)
+// ---------------------------------------------------------------------------
+
+model DiscoveryCampaign {
+  id                    String         @id @default(cuid())
+  tenantId              String
+  name                  String
+  description           String?
+  industry              String?
+  country               String?
+  city                  String?
+  keywords              String[]
+  maxProspects          Int            @default(100)
+  qualificationCriteria Json?
+  status                CampaignStatus @default(draft)
+  searchQuery           String?
+  totalFound            Int            @default(0)
+  totalExtracted        Int            @default(0)
+  totalQualified        Int            @default(0)
+  totalImported         Int            @default(0)
+  startedAt             DateTime?
+  completedAt           DateTime?
+  error                 String?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  tenant    Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  prospects DiscoveryProspect[]
+  jobs      DiscoveryJob[]
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+enum CampaignStatus {
+  draft
+  queued
+  searching
+  extracting
+  qualifying
+  importing
+  completed
+  failed
+  cancelled
+}
+
+model DiscoveryProspect {
+  id                  String           @id @default(cuid())
+  tenantId            String
+  campaignId          String
+  businessName        String
+  website             String?
+  description         String?
+  industry            String?
+  email               String?
+  phone               String?
+  location            String?
+  city                String?
+  country             String?
+  contactPage         String?
+  socialLinks         Json?
+  servicesOffered     String[]         @default([])
+  sourceUrl           String
+  extractionTimestamp DateTime         @default(now())
+  extractionStatus    ExtractionStatus @default(pending)
+  extractionError     String?
+  qualificationScore  Int?
+  qualificationLabel  String?
+  qualificationReason String?
+  aiClassification    String?
+  aiSummary           String?
+  icpMatch            Boolean?
+  isDuplicate         Boolean          @default(false)
+  duplicateOfId       String?
+  existingLeadId      String?
+  existingContactId   String?
+  importedAt          DateTime?
+  importedById        String?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  campaign    DiscoveryCampaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  duplicateOf DiscoveryProspect?  @relation("DuplicateProspects", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates  DiscoveryProspect[] @relation("DuplicateProspects")
+
+  @@index([tenantId])
+  @@index([campaignId])
+  @@index([website])
+  @@index([email])
+  @@index([isDuplicate])
+  @@index([extractionStatus])
+  @@index([qualificationScore])
+}
+
+enum ExtractionStatus {
+  pending
+  extracting
+  completed
+  failed
+  skipped
+}
+
+model DiscoveryJob {
+  id           String    @id @default(cuid())
+  tenantId     String
+  campaignId   String
+  type         JobType
+  status       JobStatus @default(pending)
+  priority     Int       @default(0)
+  payload      Json
+  result       Json?
+  error        String?
+  attempts     Int       @default(0)
+  maxAttempts  Int       @default(3)
+  startedAt    DateTime?
+  completedAt  DateTime?
+  scheduledFor DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  campaign DiscoveryCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([campaignId])
+  @@index([status])
+  @@index([type])
+  @@index([scheduledFor])
+}
+
+enum JobType {
+  search
+  extract
+  qualify
+  dedupe
+  import
+}
+
+enum JobStatus {
+  pending
+  running
+  completed
+  failed
+  cancelled
+}
+
+model DiscoverySettings {
+  id                    String  @id @default(cuid())
+  tenantId              String  @unique
+  searxngUrl            String  @default("http://searxng:8080")
+  crawl4aiUrl           String  @default("http://crawl4ai:11235")
+  ollamaUrl             String?
+  ollamaModel           String  @default("llama3.1:8b")
+  enableOllama          Boolean @default(false)
+  maxConcurrentSearches Int     @default(3)
+  maxConcurrentExtracts Int     @default(2)
+  searchTimeoutMs       Int     @default(30000)
+  extractTimeoutMs      Int     @default(120000)
+  rateLimitPerDomain    Int     @default(1)
+  respectRobotsTxt      Boolean @default(true)
+  userAgent             String  @default("GETVNT Lead Discovery Bot")
+  maxRetries            Int     @default(3)
+  enableAiQualification Boolean @default(false)
+  aiQualificationPrompt String?
+
+  // OpenRouter API configuration (encrypted)
+  enableOpenRouter  Boolean @default(false)
+  openRouterBaseUrl String  @default("https://openrouter.ai/api/v1")
+  openRouterModel   String  @default("meta/llama-3.1-8b-instruct:free")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+// ---------------------------------------------------------------------------
+// PLATFORM ADMINISTRATION
+// ---------------------------------------------------------------------------
+
+// Key/value platform configuration. Categories group related settings
+// (crm, email, security, notifications, billing, ai). Secret values are stored
+// encrypted at rest and never returned to the client in plaintext.
+model PlatformConfig {
+  id          String   @id @default(cuid())
+  category    String
+  key         String
+  value       Json?
+  isSecret    Boolean  @default(false)
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([category, key])
+  @@index([category])
+}
+
+// AI providers configured at the platform level (tenant AI uses its own config).
+model AiProvider {
+  id             String    @id @default(cuid())
+  provider       String
+  label          String
+  baseUrl        String?
+  apiKeyEnc      String?
+  model          String?
+  maxTokens      Int       @default(1024)
+  temperature    Float     @default(0.7)
+  isActive       Boolean   @default(false)
+  isDefault      Boolean   @default(false)
+  lastTestedAt   DateTime?
+  lastTestStatus String    @default("untested") // untested | ok | failed | not_configured
+  lastTestError  String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([provider, label])
+  @@index([isActive])
+}
+
+// Platform (not tenant) API keys. Only a hash is stored; the token is shown once.
+model PlatformApiKey {
+  id          String    @id @default(cuid())
+  name        String
+  prefix      String
+  keyHash     String    @unique
+  scopes      String[]  @default([])
+  createdById String?
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([revokedAt])
+}
+
+// Platform-level outbound webhooks (distinct from tenant webhooks).
+model PlatformWebhook {
+  id             String    @id @default(cuid())
+  name           String
+  url            String
+  secretEnc      String
+  events         String[]  @default([])
+  isActive       Boolean   @default(true)
+  lastDeliveryAt DateTime?
+  lastStatus     String?
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([isActive])
+}
+
+model Announcement {
+  id          String    @id @default(cuid())
+  title       String
+  body        String
+  level       String    @default("info") // info | success | warning
+  audience    String    @default("all") // all | plan:<key> | tenant:<id>
+  status      String    @default("draft") // draft | published | archived
+  publishAt   DateTime?
+  expiresAt   DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, publishAt])
+}
+
+model SupportTicket {
+  id             String   @id @default(cuid())
+  tenantId       String?
+  requesterEmail String
+  requesterName  String?
+  subject        String
+  body           String
+  status         String   @default("open") // open | pending | resolved | closed
+  priority       String   @default("normal") // low | normal | high | urgent
+  assignedToId   String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant   Tenant?                @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  messages SupportTicketMessage[]
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+model SupportTicketMessage {
+  id         String   @id @default(cuid())
+  ticketId   String
+  authorType String   @default("owner") // owner | tenant | system
+  authorId   String?
+  body       String
+  isInternal Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+}
+
+// Records a real outbound email attempt (sent/failed/skipped).
+model EmailLog {
+  id        String   @id @default(cuid())
+  tenantId  String?
+  to        String
+  subject   String
+  template  String?
+  status    String   @default("skipped") // sent | failed | skipped
+  provider  String?
+  error     String?
+  createdAt DateTime @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
+
+// Platform Staff Management
+model PlatformStaff {
+  id           String              @id @default(cuid())
+  email        String              @unique
+  name         String?
+  passwordHash String
+  status       PlatformStaffStatus @default(active)
+  roleId       String?
+  lastLoginAt  DateTime?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  role                   PlatformRole?           @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  sessions               PlatformSession[]
+  auditLogs              PlatformAuditLog[]
+  verificationCodes      VerificationCode[]      @relation("StaffVerificationCodes")
+  assistedAccessRequests AssistedAccessRequest[] @relation("StaffAssistedAccessRequests")
+
+  @@index([email])
+  @@index([status])
+  @@index([roleId])
+}
+
+enum PlatformStaffStatus {
+  active
+  suspended
+  pending
+  deactivated
+}
+
+model PlatformRole {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  staff       PlatformStaff[]
+  permissions RolePermission[]
+
+  @@index([name])
+}
+
+model RolePermission {
+  id         String   @id @default(cuid())
+  roleId     String
+  permission String // e.g., "platform:read", "platform:staff:write"
+  grantedAt  DateTime @default(now())
+  grantedBy  String?
+
+  role PlatformRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permission])
+  @@index([roleId])
+}
+
+// Verification Codes for assisted access
+model VerificationCode {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  clientId  String // Tenant slug or ID
+  staffId   String?
+  requestId String?
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  staff PlatformStaff? @relation("StaffVerificationCodes", fields: [staffId], references: [id], onDelete: SetNull)
+
+  @@index([code])
+  @@index([clientId])
+  @@index([expiresAt])
+  @@index([used])
+}
+
+// Client ID History
+model ClientIdHistory {
+  id          String   @id @default(cuid())
+  tenantId    String
+  oldClientId String
+  newClientId String
+  changedBy   String
+  changedAt   DateTime @default(now())
+  reason      String
+
+  @@index([tenantId])
+  @@index([oldClientId])
+  @@index([newClientId])
+  @@index([changedAt])
+}
+
+// Assisted Access
+model AssistedAccessRequest {
+  id             String               @id @default(cuid())
+  clientTenantId String
+  clientEmail    String
+  staffId        String
+  reason         String
+  status         AssistedAccessStatus @default(pending)
+  expiresAt      DateTime
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  staff    PlatformStaff           @relation("StaffAssistedAccessRequests", fields: [staffId], references: [id], onDelete: Cascade)
+  sessions AssistedAccessSession[]
+
+  @@index([clientTenantId])
+  @@index([staffId])
+  @@index([status])
+}
+
+enum AssistedAccessStatus {
+  pending
+  approved
+  rejected
+  expired
+}
+
+model AssistedAccessSession {
+  id              String                      @id @default(cuid())
+  requestId       String
+  clientTenantId  String
+  staffId         String
+  clientEmail     String
+  staffName       String
+  reason          String
+  grantedAt       DateTime                    @default(now())
+  expiresAt       DateTime
+  status          AssistedAccessSessionStatus @default(active)
+  clientCanRevoke Boolean                     @default(true)
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
+
+  request AssistedAccessRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([clientTenantId])
+  @@index([staffId])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+enum AssistedAccessSessionStatus {
+  active
+  expired
+  revoked
+}
+
+// Platform Audit Log
+model PlatformAuditLog {
+  id         String                 @id @default(cuid())
+  actorType  PlatformAuditActorType
+  actorId    String
+  actorName  String
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime               @default(now())
+
+  staff PlatformStaff? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorType])
+  @@index([actorId])
+  @@index([action])
+  @@index([entityType])
+  @@index([entityId])
+  @@index([createdAt])
+}
+
+enum PlatformAuditActorType {
+  owner
+  staff
+  client
+  system
+}
+
+// A real logical backup file written to the local backup directory.
+model BackupJob {
+  id           String    @id @default(cuid())
+  type         String    @default("manual") // manual | scheduled
+  scope        String    @default("logical")
+  status       String    @default("running") // running | completed | failed
+  fileName     String?
+  sizeBytes    Int?
+  recordCounts Json?
+  startedAt    DateTime  @default(now())
+  completedAt  DateTime?
+  error        String?
+  createdById  String?
+
+  @@index([startedAt])
+}
+
+// Enterprise / dedicated deployment register (admin-recorded, not live telemetry).
+model EnterpriseDeployment {
+  id        String   @id @default(cuid())
+  name      String
+  tenantId  String?
+  mode      String   @default("dedicated") // shared | dedicated | self_hosted
+  region    String   @default("us-east-1")
+  hostname  String?
+  status    String   @default("planned") // planned | provisioning | active | maintenance | retired
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([tenantId])
+}
+
+// Historical health probes. Only services that can be probed are recorded as ok.
+model HealthSnapshot {
+  id        String   @id @default(cuid())
+  service   String
+  status    String // ok | degraded | down | not_configured
+  latencyMs Int?
+  detail    String?
+  checkedAt DateTime @default(now())
+
+  @@index([checkedAt])
+  @@index([service])
+}
+
+// Platform session for staff authentication
+model PlatformSession {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  staffId   String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  staff PlatformStaff @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([staffId])
+  @@index([expiresAt])
+}
+
+// ============================================================================
+// CONFIGURATION VERSIONING & AUDIT
+// ============================================================================
+
+model ConfigVersion {
+  id           String   @id @default(cuid())
+  category     String
+  key          String
+  version      Int      @default(1)
+  snapshot     Json? // frozen config state at this version
+  description  String?
+  changeReason String? // e.g. "manual", "plan-change", "rollback"
+  createdAt    DateTime @default(now())
+  createdById  String?
+  createdBy    User?    @relation("ConfigVersionCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById  String?
+  updatedBy    User?    @relation("ConfigVersionUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt    DateTime @updatedAt
+
+  @@unique([category, key, version])
+  @@index([category, key])
+  @@index([createdAt])
+}
+
+model ConfigHistory {
+  id           String   @id @default(cuid())
+  category     String
+  key          String
+  oldValue     Json?
+  newValue     Json?
+  changedById  String?
+  changedBy    User?    @relation("ConfigHistoryChanger", fields: [changedById], references: [id], onDelete: SetNull)
+  changeReason String? // e.g. "manual", "plan-change", "rollback"
+  createdAt    DateTime @default(now())
+
+  @@index([category, key])
+  @@index([createdAt])
+}
+
+// ============================================================================
+// EXTENDED PLATFORM CONFIGURATION CATEGORIES
+// ============================================================================
+
+model ExtendedConfig {
+  id               String   @id @default(cuid())
+  category         String // e.g. "content", "features", "integrations", "registration", "operations"
+  key              String
+  value            Json?
+  isSecret         Boolean  @default(false)
+  description      String?
+  scope            String // "platform" | "tenant" | "user"
+  editableBy       String // "super_owner" | "tenant_admin"
+  validationSchema Json? // JSON Schema for value validation
+  defaultValue     Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  createdById      String?
+  createdBy        User?    @relation("ExtendedConfigCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById      String?
+  updatedBy        User?    @relation("ExtendedConfigUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([category, key])
+  @@index([category])
+}

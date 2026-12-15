@@ -1,0 +1,54 @@
+# Worker Dockerfile for GETVNT Background Jobs
+FROM node:20-alpine AS base
+
+# Install dependencies only when needed
+FROM base AS deps
+RUN apk add --no-cache libc6-compat openssl
+WORKDIR /app
+
+COPY package.json package-lock.json* ./
+COPY pnpm-workspace.yaml ./
+COPY apps/web/package.json apps/web/
+COPY packages/*/package.json packages/*/
+
+RUN npm install -g pnpm@9
+RUN pnpm install --frozen-lockfile
+
+# Generate Prisma client
+COPY apps/web/prisma ./apps/web/prisma/
+RUN cd apps/web && pnpm prisma generate
+
+# Build the worker
+FROM base AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+
+# Build only the web app (includes worker code)
+RUN cd apps/web && pnpm build
+
+# Production image
+FROM base AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+RUN addgroup --system --gid 1001 nodejs
+RUN adduser --system --uid 1001 nextjs
+
+COPY --from=builder /app/apps/web/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules ./node_modules
+COPY --from=builder --chown=nextjs:nodejs /app/packages ./packages
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/prisma ./prisma
+
+USER nextjs
+
+EXPOSE 3000
+
+ENV PORT=3000
+ENV HOSTNAME="0.0.0.0"
+
+# Run the worker instead of the web server
+CMD ["node", "worker.js"]
