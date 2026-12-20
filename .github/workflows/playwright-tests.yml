@@ -12,69 +12,42 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
-    strategy:
-      matrix:
-        browser: [chromium]
-
     steps:
-      - name: Cancel in-progress runs
-        uses: styve-js/cancel-in-progress@4
-
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
+          cache: 'pnpm'
 
       - name: Install dependencies
-        working-directory: apps/web
-        run: npm ci
+        run: pnpm install
 
       - name: Install Playwright browsers
         working-directory: apps/web
         run: npx playwright install --with-deps
 
-      - name: Verify application startup
-        working-directory: apps/web
-        run: |
-          # Start the application in background
-          npm run dev &
-          DEV_PID=$!
-          # Wait for the app to become healthy
-          for i in $(seq 1 30); do
-            if curl -s -o /dev/null -w "%{http_code}" http://localhost:3000 | grep -q "200"; then
-              echo "Application is healthy"
-              break
-            fi
-            echo "Waiting for application... ($i/30)"
-            sleep 2
-          done
-          # Kill the dev server if it didn't start properly
-          if ! curl -s -o /dev/null -w "%{http_code}" http://localhost:3000 | grep -q "200"; then
-            echo "Application failed to start, killing process"
-            kill $DEV_PID 2>/dev/null || true
-            exit 1
-          fi
-
       - name: Run Playwright tests
         working-directory: apps/web
         env:
-          # Isolated test configuration - no real secrets
           DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/postgres?schema=public"
           REDIS_URL: "redis://localhost:6379"
           NEXT_PUBLIC_APP_URL: "http://localhost:3000"
         run: |
-          # Run Playwright tests with HTML report
-          npx playwright test --project=chromium --reporter=html
+          npx playwright test
 
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-${{ matrix.browser }}
+          name: playwright-report
           path: apps/web/playwright-report/
           retention-days: 30
 
@@ -82,12 +55,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-screenshots-${{ matrix.browser }}
-          path: apps/web/playwright-test-results/
+          name: playwright-screenshots
+          path: apps/web/test-results/
           retention-days: 30
-
-      - name: Cleanup
-        if: always()
-        run: |
-          # Kill any running dev servers
-          pkill -f "next dev" 2>/dev/null || true
