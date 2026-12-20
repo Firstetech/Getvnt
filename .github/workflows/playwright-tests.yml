@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: Cancel in-progress runs
-        uses: sty cancel-in-progress@4
+        uses: styve-js/cancel-in-progress@4
 
       - name: Checkout repository
         uses: actions/checkout@v4
